@@ -238,7 +238,7 @@ describe("Sharepane — native host + MCP over Unix socket, end to end", () => {
       (r) => r.isError
     );
     expect(result.data.error.code).toBe("CAPTURE_DISABLED");
-    expect(result.data.error.message).toMatch(/Allow screenshots/);
+    expect(result.data.error.message).toMatch(/turn on Screenshots/);
   });
 
   describe("tabId defaults", () => {

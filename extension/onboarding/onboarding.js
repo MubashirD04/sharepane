@@ -54,7 +54,7 @@ function renderClaude(status, helperOk) {
   }
   if (status.mcpClients.length > 0) {
     setStep("step-claude", "done");
-    text.textContent = `Connected: ${status.mcpClients.join(", ")}.`;
+    text.textContent = `Connected to ${clientNames(status.mcpClients)}.`;
     return true;
   }
   setStep("step-claude", "waiting");

@@ -71,8 +71,8 @@ or 500 entries per tab, whichever is smaller.
 
 **Tabs on local dev-server ports are shared automatically.** Out of the box
 that's `localhost` and `127.0.0.1` on ports 5500 and 5501, VS Code Live
-Server's. Change the list in the extension's Settings, or remove
-them all to share every tab by hand.
+Server's. To add the one you're on, turn on **Always share** in the
+popup. Settings has the full list; empty it to share every tab by hand.
 
 When something goes wrong, the tools return an error with a code and a
 message saying what to do:

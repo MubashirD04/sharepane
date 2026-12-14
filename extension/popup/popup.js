@@ -73,6 +73,44 @@ function renderStatus(status) {
   $("host-error").textContent = status.hostError?.message || "";
 }
 
+/** "Always share", for pages on this computer: adds the page's port to the
+ * always-shared list (or takes it off), which Settings shows in full. */
+function renderAlways(status, activeTab) {
+  const tab = activeTab && status.tabs.find((t) => t.tabId === activeTab.id);
+  const here = tab && localPortOf(tab.url);
+  $("always-row").hidden = !here;
+  $("always-error").textContent = "";
+  if (!here) return;
+
+  const sw = $("always-switch");
+  $("always-address").textContent = `localhost:${here.port}`;
+  sw.checked = status.trustedPorts.some((p) => samePort(p, here));
+  sw.disabled = status.connectionState !== "connected";
+  sw.onchange = async () => {
+    const on = sw.checked;
+    sw.disabled = true;
+    let failure = null;
+    // Local sites are allowed at install, but that can be taken back in
+    // about:addons. Asks only if it's missing; has to be the first await.
+    if (on) {
+      const permitted = await browser.permissions
+        .request({ origins: browser.runtime.getManifest().host_permissions })
+        .catch(() => false);
+      if (!permitted) failure = failureText("permission_denied");
+    }
+    if (!failure) {
+      const others = status.trustedPorts.filter((p) => !samePort(p, here));
+      const result = await browser.runtime.sendMessage({
+        type: "update_trusted_ports",
+        ports: on ? [...others, { ...here, label: "" }] : others,
+      });
+      if (!result?.ok) failure = portsFailureText(result?.reason);
+    }
+    await render();
+    $("always-error").textContent = failure || "";
+  };
+}
+
 function renderCurrent(status, activeTab) {
   const connected = status.connectionState === "connected";
   const tab = activeTab && status.tabs.find((t) => t.tabId === activeTab.id);
@@ -98,7 +136,7 @@ function renderCurrent(status, activeTab) {
   sw.checked = tab.allowed;
   if (tab.source === "trusted-port") {
     sw.disabled = true;
-    hint.textContent = `Shared automatically: ${hostLabel(tab.url)} is a trusted dev-server port. Change that in Settings.`;
+    hint.textContent = "Shared automatically, because Always share is on.";
     return;
   }
   sw.disabled = !connected;
@@ -193,7 +231,8 @@ function renderOthers(status, activeTab) {
     if (tab.source === "trusted-port") {
       const note = document.createElement("span");
       note.className = "page-host";
-      note.textContent = "dev port";
+      note.textContent = "always";
+      note.title = "Always shared. Change that in Settings.";
       li.append(note);
     } else {
       const stop = document.createElement("button");
@@ -220,6 +259,7 @@ async function render() {
   ]);
   renderStatus(status);
   renderCurrent(status, activeTab);
+  renderAlways(status, activeTab);
   renderCapture(status);
   renderOthers(status, activeTab);
 }

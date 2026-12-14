@@ -1,180 +1,278 @@
-let currentTrustedPorts = [];
-let currentlyConnected = false;
+// Settings: what Claude can see besides the page, and which local sites are
+// always shared. Everything saves as you change it, and the page keeps
+// itself current, so changes made in the popup show up here too.
 
-function renderTrustedPortsTable(ports) {
-  const container = document.getElementById("trusted-ports");
-  container.textContent = "";
+const POLL_MS = 2000;
+const UNDO_MS = 8000;
 
-  if (ports.length === 0) {
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = "No trusted ports — add one below, or rely on manual Allow clicks in the popup.";
-    container.appendChild(hint);
-    return;
+const $ = (id) => document.getElementById(id);
+
+const DEFAULT_LABEL = /^Port \d+$/; // what the helper fills in for a blank name
+
+let ports = [];
+let connected = false;
+let busy = false; // a change is being saved: don't redraw over it
+let changes = 0; // so a status asked for before a change isn't drawn after it
+let renderedPorts = null;
+
+// ---- connection ----
+
+function renderConnection(status) {
+  const pill = $("status");
+  pill.dataset.state = status.connectionState;
+  const names = clientNames(status.mcpClients);
+  const notice = $("connection-notice");
+  let label;
+  let problem = "";
+  switch (status.connectionState) {
+    case "connected":
+      label = names ? `Connected to ${names}` : "Ready for Claude";
+      break;
+    case "host_missing":
+      label = "Not set up";
+      problem = "Sharepane's helper isn't installed yet, so Claude can't see anything. It takes one command.";
+      break;
+    case "host_error":
+      label = "Not working";
+      problem = status.hostError?.message || "Sharepane's helper couldn't start.";
+      break;
+    case "disconnected":
+      label = "Restarting…";
+      problem = "Sharepane's helper stopped unexpectedly. Restarting it…";
+      break;
+    default:
+      label = "Connecting…";
   }
+  pill.textContent = label;
+  notice.hidden = !problem;
+  notice.classList.toggle("notice--error", status.connectionState !== "disconnected");
+  $("connection-text").textContent = problem;
+}
 
-  const table = document.createElement("table");
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  for (const label of ["Port", "Protocol", "Label", ""]) {
-    const th = document.createElement("th");
-    th.textContent = label;
-    headRow.appendChild(th);
-  }
-  thead.appendChild(headRow);
+// ---- what Claude can see ----
 
-  const tbody = document.createElement("tbody");
-  ports.forEach((p, index) => {
-    const row = document.createElement("tr");
-    for (const value of [p.port, p.protocol, p.label]) {
-      const td = document.createElement("td");
-      td.textContent = String(value);
-      row.appendChild(td);
-    }
-    const actionTd = document.createElement("td");
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "remove-port";
-    removeBtn.textContent = "Remove";
-    removeBtn.disabled = !currentlyConnected;
-    removeBtn.addEventListener("click", () => removePort(index));
-    actionTd.appendChild(removeBtn);
-    row.appendChild(actionTd);
-    tbody.appendChild(row);
+function renderCapture(status) {
+  $("capture-console").checked = Boolean(status.captureConsoleLogs);
+  $("capture-network").checked = Boolean(status.captureNetworkRequests);
+  $("capture-screenshots").checked = Boolean(status.captureScreenshots);
+}
+
+function saveCapture() {
+  return browser.runtime.sendMessage({
+    type: "save_capture_settings",
+    captureConsoleLogs: $("capture-console").checked,
+    captureNetworkRequests: $("capture-network").checked,
   });
-
-  table.append(thead, tbody);
-  container.appendChild(table);
 }
 
-function setTrustedPortsError(message) {
-  document.getElementById("trusted-ports-error").textContent = message || "";
-}
-
-async function submitTrustedPorts(nextPorts) {
-  setTrustedPortsError("");
-  const result = await browser.runtime.sendMessage({ type: "update_trusted_ports", ports: nextPorts });
-  if (!result?.ok) {
-    const reason =
-      result?.reason === "not_connected"
-        ? "Not connected to the Sharepane helper right now — open the toolbar popup to see why."
-        : result?.reason === "timeout"
-          ? "The Sharepane helper didn't respond in time. Try again in a moment."
-          : "Couldn't save the change.";
-    setTrustedPortsError(reason);
-    return false;
+/** Runs one change at a time, without the regular refresh undoing it. */
+async function change(work) {
+  busy = true;
+  try {
+    await work();
+  } finally {
+    busy = false;
+    changes++;
   }
-  currentTrustedPorts = result.trustedPorts;
-  renderTrustedPortsTable(currentTrustedPorts);
-  return true;
 }
 
-function removePort(index) {
-  const next = currentTrustedPorts.filter((_, i) => i !== index);
-  submitTrustedPorts(next);
+$("capture-console").addEventListener("change", () => change(saveCapture));
+
+// Network requests and screenshots are Firefox permissions, which have to be
+// asked for first thing in the click handler. Granting one can make the
+// extension restart itself; background.js reopens this page if so.
+$("capture-network").addEventListener("change", (e) =>
+  change(async () => {
+    const sw = e.target;
+    try {
+      if (sw.checked) sw.checked = await browser.permissions.request({ permissions: ["webRequest"] });
+      else await browser.permissions.remove({ permissions: ["webRequest"] });
+    } catch (err) {
+      sw.checked = false;
+      console.warn("Sharepane: network permission change failed", err);
+    }
+    await saveCapture();
+  })
+);
+
+$("capture-screenshots").addEventListener("change", (e) =>
+  change(async () => {
+    const sw = e.target;
+    try {
+      sw.checked = sw.checked
+        ? await browser.permissions.request({ origins: ["<all_urls>"] })
+        : !(await browser.permissions.remove({ origins: ["<all_urls>"] }));
+    } catch (err) {
+      sw.checked = false;
+      console.warn("Sharepane: screenshot permission change failed", err);
+    }
+  })
+);
+
+// ---- always-shared local sites ----
+
+const portAddress = (p) => `${p.protocol === "https" ? "https://" : ""}localhost:${p.port}`;
+
+function renderPorts() {
+  // Redraw only when something changed, so the refresh doesn't take the
+  // keyboard focus off a Remove button.
+  const key = JSON.stringify([ports, connected]);
+  if (key === renderedPorts) return;
+  renderedPorts = key;
+
+  $("ports-empty").hidden = ports.length > 0;
+  $("add-open").disabled = !connected;
+  $("ports").replaceChildren(
+    ...ports.map((p) => {
+      const item = document.createElement("li");
+      item.className = "row";
+      const text = document.createElement("div");
+      text.className = "port";
+      const address = document.createElement("div");
+      address.className = "port-address";
+      address.textContent = portAddress(p);
+      text.append(address);
+      if (p.label && !DEFAULT_LABEL.test(p.label)) {
+        const label = document.createElement("div");
+        label.className = "port-label";
+        label.textContent = p.label;
+        text.append(label);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "link";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Stop always sharing ${portAddress(p)}`);
+      remove.disabled = !connected;
+      remove.addEventListener("click", () => removePort(p));
+      item.append(text, remove);
+      return item;
+    })
+  );
 }
 
-async function load() {
-  const status = await browser.runtime.sendMessage({ type: "get_status" });
-  currentlyConnected = status.connectionState === "connected";
-  currentTrustedPorts = status.trustedPorts || [];
-  document.getElementById("capture-console-logs").checked = Boolean(status.captureConsoleLogs);
-  document.getElementById("capture-network-requests").checked = Boolean(status.captureNetworkRequests);
-  document.getElementById("capture-screenshots").checked = Boolean(status.captureScreenshots);
+/** Saves the whole list. Returns null, or what went wrong. */
+async function savePorts(next) {
+  let failure = null;
+  await change(async () => {
+    const result = await browser.runtime.sendMessage({ type: "update_trusted_ports", ports: next });
+    if (result?.ok) ports = result.trustedPorts;
+    else failure = portsFailureText(result?.reason);
+  });
+  renderPorts();
+  return failure;
+}
 
-  const addButton = document.querySelector("#trusted-ports-form button[type=submit]");
-  addButton.disabled = !currentlyConnected;
-
-  if (!currentlyConnected) {
-    setTrustedPortsError(
-      status.connectionState === "host_missing"
-        ? "Sharepane's helper isn't installed — see the setup guide (toolbar icon → Setup guide)."
-        : "Not connected to the Sharepane helper — the list below may be out of date, and edits are disabled until it reconnects."
-    );
-  } else {
-    setTrustedPortsError("");
+async function removePort(port) {
+  const index = ports.findIndex((p) => samePort(p, port));
+  if (index < 0) return;
+  const failure = await savePorts(ports.filter((_, i) => i !== index));
+  if (failure) {
+    showToast(failure);
+    return;
   }
-
-  renderTrustedPortsTable(currentTrustedPorts);
+  showToast(`${portAddress(port)} is no longer always shared.`, async () => {
+    if (ports.some((p) => samePort(p, port))) return;
+    const undoFailure = await savePorts(ports.toSpliced(index, 0, port));
+    if (undoFailure) showToast(undoFailure);
+  });
+  $("toast-undo").focus();
 }
 
-document.getElementById("trusted-ports-form").addEventListener("submit", async (e) => {
+function setAddError(message) {
+  $("add-error").textContent = message || "";
+  $("add-port").setAttribute("aria-invalid", String(Boolean(message)));
+}
+
+function openAddForm(open) {
+  $("add-form").hidden = !open;
+  $("add-open").hidden = open;
+  setAddError("");
+  if (open) $("add-port").focus();
+  else {
+    $("add-form").reset();
+    $("add-form").querySelector("details").open = false;
+    $("add-open").focus();
+  }
+}
+
+$("add-open").addEventListener("click", () => openAddForm(true));
+$("add-cancel").addEventListener("click", () => openAddForm(false));
+$("add-form").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") openAddForm(false);
+});
+$("add-port").addEventListener("input", () => setAddError(""));
+
+$("add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const portInput = document.getElementById("tp-port");
-  const labelInput = document.getElementById("tp-label");
-  const protocolInput = document.getElementById("tp-protocol");
-
-  const port = Number(portInput.value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    setTrustedPortsError("Enter a valid port number (1-65535).");
+  const typed = parsePortInput($("add-port").value);
+  if (typed.error) {
+    setAddError(typed.error);
     return;
   }
-  if (currentTrustedPorts.some((p) => p.port === port && p.protocol === protocolInput.value)) {
-    setTrustedPortsError(`Port ${port} (${protocolInput.value}) is already in the list.`);
+  const entry = {
+    port: typed.port,
+    protocol: typed.protocol || $("add-protocol").value,
+    label: $("add-label").value.trim(),
+  };
+  if (ports.some((p) => samePort(p, entry))) {
+    setAddError(`${portAddress(entry)} is already always shared.`);
     return;
   }
-
-  const next = [
-    ...currentTrustedPorts,
-    { port, protocol: protocolInput.value, label: labelInput.value.trim() || `Port ${port}` },
-  ];
-  const ok = await submitTrustedPorts(next);
-  if (ok) {
-    portInput.value = "";
-    labelInput.value = "";
-  }
+  const failure = await savePorts([...ports, entry]);
+  if (failure) setAddError(failure);
+  else openAddForm(false);
 });
 
-let captureStatusTimer = null;
-async function saveCaptureSettings() {
-  const captureConsoleLogs = document.getElementById("capture-console-logs").checked;
-  const captureNetworkRequests = document.getElementById("capture-network-requests").checked;
-  await browser.runtime.sendMessage({ type: "save_capture_settings", captureConsoleLogs, captureNetworkRequests });
+// permissions.request has to be the first await in a click handler.
+$("grant-local").addEventListener("click", async () => {
+  await browser.permissions.request({ origins: browser.runtime.getManifest().host_permissions }).catch(() => false);
+  void refresh();
+});
 
-  const statusEl = document.getElementById("capture-status");
-  statusEl.textContent = "Saved.";
-  clearTimeout(captureStatusTimer);
-  captureStatusTimer = setTimeout(() => {
-    statusEl.textContent = "";
-  }, 1500);
+// ---- undo ----
+
+let toastTimer = null;
+
+function showToast(text, undo) {
+  clearTimeout(toastTimer);
+  $("toast-text").textContent = text;
+  $("toast-undo").hidden = !undo;
+  $("toast-undo").onclick = () => {
+    $("toast").hidden = true;
+    void undo();
+  };
+  $("toast").hidden = false;
+  const expire = () => {
+    // Don't take Undo away from someone who's on it.
+    if ($("toast").matches(":hover")) toastTimer = setTimeout(expire, 1000);
+    else $("toast").hidden = true;
+  };
+  toastTimer = setTimeout(expire, UNDO_MS);
 }
 
-document.getElementById("capture-console-logs").addEventListener("change", saveCaptureSettings);
-// Network capture needs the optional webRequest permission:
-// permissions.request has to be the first await in the change handler.
-document.getElementById("capture-network-requests").addEventListener("change", async (e) => {
-  const checkbox = e.target;
-  try {
-    if (checkbox.checked) checkbox.checked = await browser.permissions.request({ permissions: ["webRequest"] });
-    else await browser.permissions.remove({ permissions: ["webRequest"] });
-  } catch (err) {
-    checkbox.checked = false;
-    console.warn("Sharepane: network permission change failed", err);
-  }
-  await saveCaptureSettings();
-});
+// ---- keep current ----
 
-// Screenshots are a Firefox permission, not a stored setting: granting
-// <all_urls> is what turns them on (background.js listens for the change).
-// permissions.request must be the first await in a user-action handler.
-document.getElementById("capture-screenshots").addEventListener("change", async (e) => {
-  const checkbox = e.target;
-  const statusEl = document.getElementById("capture-status");
-  let enabled;
+async function refresh() {
+  const before = changes;
+  let status;
   try {
-    enabled = checkbox.checked
-      ? await browser.permissions.request({ origins: ["<all_urls>"] })
-      : !(await browser.permissions.remove({ origins: ["<all_urls>"] }));
-  } catch (err) {
-    enabled = false;
-    console.warn("Sharepane: screenshot permission change failed", err);
+    status = await browser.runtime.sendMessage({ type: "get_status" });
+  } catch {
+    return; // background restarting; the next poll catches up
   }
-  checkbox.checked = enabled;
-  statusEl.textContent = enabled ? "Screenshots on." : "Screenshots off.";
-  clearTimeout(captureStatusTimer);
-  captureStatusTimer = setTimeout(() => {
-    statusEl.textContent = "";
-  }, 2000);
-});
+  if (!status || busy || changes !== before) return;
+  connected = status.connectionState === "connected";
+  // The list comes from the helper, so keep showing the last one we had
+  // while it's away.
+  if (connected || ports.length === 0) ports = status.trustedPorts || [];
+  renderConnection(status);
+  renderCapture(status);
+  renderPorts();
+  $("local-access").hidden = status.localAccess !== false || ports.length === 0;
+}
 
-load();
+$("version").textContent = `Version ${browser.runtime.getManifest().version}`;
+
+void refresh();
+setInterval(refresh, POLL_MS);

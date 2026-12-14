@@ -87,7 +87,7 @@ export interface NetworkRequestEntry {
   fromCache?: boolean;
 }
 
-/** The extension's opt-in capture toggles (Settings → Capture permissions),
+/** The extension's opt-in capture toggles (popup or Settings),
  * mirrored to the daemon so get_console_logs/get_network_requests can say
  * "capture is off" instead of returning an empty list that reads as "no
  * errors / no requests". */

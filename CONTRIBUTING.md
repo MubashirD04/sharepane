@@ -53,6 +53,8 @@ content, screenshots, console and network capture, and the popup's states.
 - [`extension/`](extension/): the Firefox extension. `background.js` owns
   the connection to the helper, tab tracking and permissions;
   `content-script.js` and `console-hook.js` run only in shared tabs.
+  `shared/` holds the colours, switches and port helpers that the popup,
+  setup guide and settings have in common.
 - [`packages/daemon/src/`](packages/daemon/src/): the `sharepane` CLI and
   helper.
   - `host.ts`: the native-messaging host Firefox starts. It serves MCP on

@@ -157,7 +157,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         return errResult(
           new SharepaneError(
             "CAPTURE_DISABLED",
-            "Screenshots are turned off in the Sharepane extension (Settings → Capture permissions → Allow screenshots). Firefox requires all-sites access for screenshots, so they're a separate opt-in. get_page_content still works.",
+            "Screenshots are turned off in the Sharepane extension. The user can turn on Screenshots in its toolbar popup or settings. Firefox requires all-sites access for screenshots, so they're a separate opt-in. get_page_content still works.",
             tabId
           )
         );
@@ -251,7 +251,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         return errResult(
           new SharepaneError(
             "CAPTURE_DISABLED",
-            "Console log capture is turned off in the Sharepane extension (Settings → Capture permissions), so nothing has been recorded. This does not mean the page has no console output.",
+            "Console logs are turned off in the Sharepane extension, so nothing has been recorded. The user can turn them on in its toolbar popup or settings. This does not mean the page has no console output.",
             tabId
           )
         );
@@ -293,7 +293,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         return errResult(
           new SharepaneError(
             "CAPTURE_DISABLED",
-            "Network request capture is turned off in the Sharepane extension (Settings → Capture permissions), so nothing has been recorded. This does not mean the page made no requests.",
+            "Network requests are turned off in the Sharepane extension, so nothing has been recorded. The user can turn them on in its toolbar popup or settings. This does not mean the page made no requests.",
             tabId
           )
         );

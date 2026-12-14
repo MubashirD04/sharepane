@@ -1,193 +1,135 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Sharepane — Settings</title>
-    <style>
-      body {
-        max-width: 560px;
-        margin: 40px auto;
-        font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
-        color: #1f2328;
-        padding: 0 16px;
-      }
-      h1 {
-        font-size: 20px;
-      }
-      .field {
-        margin-bottom: 16px;
-      }
-      label {
-        display: block;
-        font-weight: 600;
-        margin-bottom: 4px;
-      }
-      input[type="text"],
-      input[type="number"] {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 6px 8px;
-        border: 1px solid #d0d7de;
-        border-radius: 6px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      }
-      .hint {
-        color: #57606a;
-        font-size: 12.5px;
-        margin-top: 4px;
-      }
-      button {
-        padding: 8px 16px;
-        border-radius: 6px;
-        border: 1px solid #1f6feb;
-        background: #1f6feb;
-        color: white;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      #save-status {
-        margin-left: 10px;
-        font-size: 12.5px;
-        color: #116329;
-      }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
-      }
-      td,
-      th {
-        text-align: left;
-        padding: 4px 6px;
-        border-bottom: 1px solid #f0f1f3;
-      }
-      .trust-note {
-        background: #f6f8fa;
-        border: 1px solid #e6e8eb;
-        border-radius: 8px;
-        padding: 12px 14px;
-        font-size: 12.5px;
-        color: #424a53;
-      }
-      #trusted-ports-form {
-        display: flex;
-        gap: 8px;
-        align-items: flex-end;
-        margin: 12px 0;
-      }
-      #trusted-ports-form .field {
-        margin-bottom: 0;
-      }
-      #trusted-ports-form label {
-        font-size: 11px;
-        font-weight: 600;
-        color: #57606a;
-      }
-      #tp-port {
-        width: 90px;
-      }
-      #tp-label {
-        width: 160px;
-      }
-      select {
-        padding: 6px 8px;
-        border: 1px solid #d0d7de;
-        border-radius: 6px;
-      }
-      #trusted-ports-form button {
-        padding: 6px 14px;
-      }
-      #trusted-ports-form button:disabled,
-      button.remove-port:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
-      button.remove-port {
-        padding: 3px 10px;
-        border-radius: 6px;
-        border: 1px solid #d0d7de;
-        background: #f6f8fa;
-        color: #cf222e;
-        cursor: pointer;
-        font-size: 12px;
-      }
-      #trusted-ports-error {
-        color: #cf222e;
-        font-size: 12.5px;
-        min-height: 1.4em;
-      }
-      .checkbox-field label {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        font-weight: 400;
-      }
-      .checkbox-field input[type="checkbox"] {
-        width: auto;
-      }
-      #capture-status {
-        margin-left: 6px;
-        font-size: 12.5px;
-        color: #116329;
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sharepane settings</title>
+    <link rel="icon" href="../icons/icon.svg" />
+    <link rel="stylesheet" href="../shared/ui.css" />
+    <link rel="stylesheet" href="options.css" />
   </head>
   <body>
-    <h1>Sharepane — Settings</h1>
+    <main>
+      <header>
+        <img src="../icons/icon.svg" alt="" width="32" height="32" />
+        <h1>Sharepane settings</h1>
+        <span id="status" class="status" data-state="connecting">Connecting…</span>
+      </header>
 
-    <div class="trust-note">
-      Sharepane only reads tabs you share, or tabs on a trusted local dev port. It sends nothing to the internet
-      itself: it talks only to a helper program Firefox starts on this computer. What Claude reads from a shared
-      tab goes to Claude, which runs on Anthropic's servers.
+      <div id="connection-notice" class="notice" hidden>
+        <p id="connection-text"></p>
+        <a href="../onboarding/onboarding.html">Open the setup guide</a>
+      </div>
+
+      <section class="card" aria-labelledby="see-heading">
+        <div class="card-head">
+          <h2 id="see-heading">What Claude can see</h2>
+          <p>
+            On tabs you share, Claude can always read the page itself. These are extra, and each one stays off until
+            you turn it on.
+          </p>
+        </div>
+        <label class="row switch-row">
+          <span class="switch-label">
+            Console logs
+            <span class="sub">Messages and errors the page writes to the browser console</span>
+          </span>
+          <input type="checkbox" role="switch" id="capture-console" />
+        </label>
+        <label class="row switch-row">
+          <span class="switch-label">
+            Network requests
+            <span class="sub">Addresses, status and headers. Cookies and login headers are always hidden</span>
+          </span>
+          <input type="checkbox" role="switch" id="capture-network" />
+        </label>
+        <div class="row row--details">
+          <label class="switch-row">
+            <span class="switch-label">
+              Screenshots
+              <span class="sub">Pictures of the page, all of it or one part</span>
+            </span>
+            <input type="checkbox" role="switch" id="capture-screenshots" />
+          </label>
+          <details>
+            <summary>Why does Firefox ask for access to all websites?</summary>
+            <p>
+              Firefox won't let an extension take screenshots without it. Claude still only sees the tabs you share,
+              and turning this off gives the access back.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="ports-heading">
+        <div class="card-head">
+          <h2 id="ports-heading">Always-shared local sites</h2>
+          <p>
+            Pages you run on this computer at these addresses are shared as soon as you open them. Handy for a project
+            you work on every day.
+          </p>
+        </div>
+        <div id="local-access" class="card-notice" hidden>
+          <p>Firefox isn't letting Sharepane see local sites, so these aren't being shared.</p>
+          <button type="button" id="grant-local" class="button">Allow local sites</button>
+        </div>
+        <ul id="ports" class="ports"></ul>
+        <p id="ports-empty" class="row empty" hidden>
+          None yet. Add one here, or open a local site and turn on <strong>Always share</strong> in the Sharepane
+          toolbar popup.
+        </p>
+
+        <div class="row add">
+          <button type="button" id="add-open" class="button button--quiet">Add a port</button>
+          <form id="add-form" novalidate hidden>
+            <div class="add-main">
+              <label for="add-port">Port</label>
+              <input type="text" id="add-port" inputmode="numeric" autocomplete="off" placeholder="5173" aria-describedby="add-error" />
+              <button type="submit" class="button">Add</button>
+              <button type="button" id="add-cancel" class="button button--quiet">Cancel</button>
+            </div>
+            <p id="add-error" class="error" role="alert"></p>
+            <details>
+              <summary>More options</summary>
+              <div class="add-more">
+                <label for="add-label">Name</label>
+                <input type="text" id="add-label" autocomplete="off" maxlength="60" placeholder="My project" />
+                <label for="add-protocol">Address starts with</label>
+                <select id="add-protocol">
+                  <option value="http">http://</option>
+                  <option value="https">https://</option>
+                </select>
+              </div>
+            </details>
+          </form>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="privacy-heading">
+        <div class="card-head">
+          <h2 id="privacy-heading">Where it goes</h2>
+          <p>
+            Sharepane sends nothing to the internet itself. What Claude reads from a shared tab goes to Claude, on
+            Anthropic's servers, so share only what you'd paste into a chat.
+            <a href="https://github.com/MubashirD04/sharepane/blob/main/TRUST.md" target="_blank" rel="noreferrer">Read the details</a>
+          </p>
+        </div>
+      </section>
+
+      <footer>
+        <a href="../onboarding/onboarding.html">Setup guide</a>
+        <a href="https://github.com/MubashirD04/sharepane/issues" target="_blank" rel="noreferrer">Report a problem</a>
+        <span id="version"></span>
+      </footer>
+    </main>
+
+    <div id="toast" class="toast" role="status" hidden>
+      <span id="toast-text"></span>
+      <button type="button" id="toast-undo">Undo</button>
     </div>
 
-    <h2>Capture permissions</h2>
-    <p class="hint">
-      Off by default. These control whether Claude's <code>get_console_logs</code> and
-      <code>get_network_requests</code> tools have anything to return for a shared tab. Nothing is captured for
-      either until you turn it on here.
-    </p>
-    <div class="field checkbox-field">
-      <label><input type="checkbox" id="capture-console-logs" /> Capture console logs</label>
-    </div>
-    <div class="field checkbox-field">
-      <label><input type="checkbox" id="capture-network-requests" /> Capture network requests</label>
-    </div>
-    <div class="field checkbox-field">
-      <label><input type="checkbox" id="capture-screenshots" /> Allow screenshots</label>
-      <div class="hint">
-        Firefox only lets an extension take screenshots once it has access to all websites, so turning this on
-        asks Firefox for that. Sharepane still only reads tabs you share; turning it off hands the access back.
-      </div>
-    </div>
-    <span id="capture-status"></span>
-
-    <h2>Trusted local dev ports</h2>
-    <p class="hint">
-      Any tab open on <code>127.0.0.1</code>/<code>localhost</code> at one of these ports is readable by Claude
-      automatically — no click needed in the popup. Only add ports you actually run a local dev server on.
-    </p>
-    <div id="trusted-ports"></div>
-
-    <form id="trusted-ports-form">
-      <div class="field">
-        <label for="tp-port">Port</label>
-        <input type="number" id="tp-port" min="1" max="65535" placeholder="3000" />
-      </div>
-      <div class="field">
-        <label for="tp-protocol">Protocol</label>
-        <select id="tp-protocol">
-          <option value="http">http</option>
-          <option value="https">https</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="tp-label">Label (optional)</label>
-        <input type="text" id="tp-label" placeholder="Vite" />
-      </div>
-      <button type="submit">Add port</button>
-    </form>
-    <p id="trusted-ports-error"></p>
+    <script src="../shared/clients.js"></script>
+    <script src="../shared/ports.js"></script>
+    <script src="options.js"></script>
   </body>
-  <script src="options.js"></script>
 </html>

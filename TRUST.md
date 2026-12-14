@@ -11,8 +11,9 @@ reach, what it can't, and where the data goes.
   restarts, or until you turn it off.
 - **Tabs on trusted local dev-server ports are shared automatically.** By
   default that's `localhost` and `127.0.0.1` on ports 5500 and 5501, used by
-  VS Code Live Server. The popup marks these tabs as shared by Settings, and
-  you can change or empty the list there. A remote site can't qualify: it
+  VS Code Live Server. The popup says when a tab is shared this way. Its
+  **Always share** switch adds or removes the local site you're on, and
+  Settings has the full list. A remote site can't qualify: it
   has to really be `localhost` or `127.0.0.1` on a listed port.
 - **Never private-browsing tabs.** They're skipped entirely.
 - **Read-only.** None of the tools can click, type, navigate, run code of

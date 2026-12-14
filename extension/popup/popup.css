@@ -1,43 +1,3 @@
-:root {
-  --text: #1f2328;
-  --muted: #57606a;
-  --border: #e6e8eb;
-  --surface: #f6f8fa;
-  --bg: #ffffff;
-  --accent: #1f6feb;
-  --on: #2ea043;
-  --on-text: #116329;
-  --on-bg: #daf5e0;
-  --warn-bg: #fff8e6;
-  --warn-text: #7d5a00;
-  --error: #cf222e;
-  --error-bg: #ffebe9;
-  --switch-off: #c9d1d9;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #e6edf3;
-    --muted: #9198a1;
-    --border: #30363d;
-    --surface: #161b22;
-    --bg: #0d1117;
-    --accent: #4493f8;
-    --on: #2ea043;
-    --on-text: #3fb950;
-    --on-bg: #12261e;
-    --warn-bg: #272115;
-    --warn-text: #d29922;
-    --error: #f85149;
-    --error-bg: #25171c;
-    --switch-off: #3d444d;
-  }
-}
-
-* {
-  box-sizing: border-box;
-}
-
 body {
   width: 340px;
   margin: 0;
@@ -58,28 +18,6 @@ header {
   font-weight: 600;
 }
 
-.status {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-}
-.status[data-state="connected"] {
-  background: var(--on-bg);
-  color: var(--on-text);
-}
-.status[data-state="connecting"],
-.status[data-state="disconnected"] {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-.status[data-state="host_missing"],
-.status[data-state="host_error"] {
-  background: var(--error-bg);
-  color: var(--error);
-}
-
 .notice {
   padding: 10px 14px;
   background: var(--warn-bg);
@@ -88,10 +26,6 @@ header {
 }
 .notice--error {
   background: var(--error-bg);
-}
-
-a {
-  color: var(--accent);
 }
 
 section {
@@ -155,80 +89,9 @@ h2 {
   color: var(--error);
 }
 
-/* ---- switches ---- */
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 5px 0;
-  cursor: pointer;
-}
-
-.switch-row--primary {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.switch-row--primary .switch-label {
-  font-weight: 600;
-}
-
-.switch-label .sub {
-  display: block;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.switch-row:has(input:disabled) {
-  cursor: default;
-}
-
-input[role="switch"] {
-  appearance: none;
-  flex: none;
-  width: 34px;
-  height: 20px;
-  margin: 0;
-  border-radius: 999px;
-  background: var(--switch-off);
-  position: relative;
-  cursor: inherit;
-  transition: background 0.15s;
-}
-input[role="switch"]::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.15s;
-}
-input[role="switch"]:checked {
-  background: var(--on);
-}
-input[role="switch"]:checked::after {
-  transform: translateX(14px);
-}
-input[role="switch"]:disabled {
-  opacity: 0.55;
-}
-input[role="switch"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  input[role="switch"],
-  input[role="switch"]::after {
-    transition: none;
-  }
+.always {
+  margin-top: 8px;
+  padding: 5px 11px; /* lines its switch up with the one above */
 }
 
 /* ---- other shared tabs ---- */
@@ -260,21 +123,6 @@ input[role="switch"]:focus-visible {
 .others li .page-title {
   font-weight: 400;
   font-size: 12.5px;
-}
-
-button.link {
-  flex: none;
-  font: inherit;
-  font-size: 11.5px;
-  padding: 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  cursor: pointer;
-}
-button.link:disabled {
-  color: var(--muted);
-  cursor: default;
 }
 
 /* ---- footer ---- */

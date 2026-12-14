@@ -82,9 +82,29 @@
       activeTab: checkout,
       status: { ...base, connectionState: "host_missing", mcpClients: [], tabs: [] },
     },
+    // Popup on a local site that isn't shared yet.
+    "popup-local": {
+      activeTab: checkout,
+      status: {
+        ...base,
+        tabs: [{ tabId: 11, title: checkout.title, url: checkout.url, favIconUrl: checkout.favIconUrl, allowed: false, source: null }],
+      },
+    },
     settings: {
       activeTab: checkout,
-      status: { ...base, captureScreenshots: true, tabs: [] },
+      status: {
+        ...base,
+        trustedPorts: [{ port: 5173, protocol: "http", label: "Acme Outfitters" }, ...trustedPorts],
+        tabs: [],
+      },
+    },
+    "settings-empty": {
+      activeTab: checkout,
+      status: { ...base, mcpClients: [], trustedPorts: [], tabs: [] },
+    },
+    "settings-broken": {
+      activeTab: checkout,
+      status: { ...base, connectionState: "host_missing", mcpClients: [], localAccess: false, tabs: [] },
     },
   };
 
@@ -98,14 +118,28 @@
         switch (message.type) {
           case "get_status":
             return structuredClone(scenario.status);
-          case "update_trusted_ports":
+          case "update_trusted_ports": {
+            // Behaves like the helper: saves the list, re-checks open tabs.
+            scenario.status.trustedPorts = message.ports;
+            for (const tab of scenario.status.tabs) {
+              const here = new URL(tab.url);
+              const always =
+                here.hostname === "localhost" && message.ports.some((p) => p.port === Number(here.port) && `${p.protocol}:` === here.protocol);
+              if (always) Object.assign(tab, { allowed: true, source: "trusted-port" });
+              else if (tab.source === "trusted-port") Object.assign(tab, { allowed: false, source: null });
+            }
             return { ok: true, trustedPorts: message.ports };
+          }
+          case "save_capture_settings":
+            scenario.status.captureConsoleLogs = message.captureConsoleLogs;
+            scenario.status.captureNetworkRequests = message.captureNetworkRequests;
+            return { ok: true };
           default:
             return { ok: true };
         }
       },
       getManifest: () => ({
-        version: "0.2.0",
+        version: "0.3.0",
         host_permissions: ["http://127.0.0.1/*", "http://localhost/*", "https://127.0.0.1/*", "https://localhost/*"],
       }),
       getURL: (p) => `/extension/${p}`,

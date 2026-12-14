@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <title>Sharepane</title>
+    <link rel="stylesheet" href="../shared/ui.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -32,6 +33,14 @@
         <input type="checkbox" role="switch" id="share-switch" />
       </label>
       <p id="share-hint" class="hint"></p>
+      <label id="always-row" class="switch-row always" hidden>
+        <span class="switch-label">
+          Always share <span id="always-address"></span>
+          <span class="sub">Every time, even after Firefox restarts</span>
+        </span>
+        <input type="checkbox" role="switch" id="always-switch" />
+      </label>
+      <p id="always-error" class="hint hint--error" role="alert"></p>
     </section>
 
     <section class="capture" aria-labelledby="capture-heading">
@@ -63,6 +72,7 @@
       <a href="#" id="open-onboarding-footer">Setup guide</a>
     </footer>
 
+    <script src="../shared/ports.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

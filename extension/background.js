@@ -128,7 +128,20 @@ const CARRIED_SESSION_MAX_AGE_MS = 30_000;
 async function reloadKeepingSession() {
   const id = browserSessionId || (await browser.storage.session.get("browserSessionId")).browserSessionId;
   if (id) await browser.storage.local.set({ carriedSessionId: { id, at: Date.now() } });
+  // Firefox closes the extension's own tabs when it reloads. If Settings is
+  // open, it's where the user just turned something on, so bring it back.
+  const settingsOpen = browser.extension
+    .getViews({ type: "tab" })
+    .some((view) => view.location.pathname.startsWith("/options/"));
+  if (settingsOpen) await browser.storage.local.set({ reopenSettingsAt: Date.now() });
   browser.runtime.reload();
+}
+
+async function reopenSettingsAfterReload() {
+  const { reopenSettingsAt } = await browser.storage.local.get("reopenSettingsAt");
+  if (!reopenSettingsAt) return;
+  await browser.storage.local.remove("reopenSettingsAt");
+  if (Date.now() - reopenSettingsAt < CARRIED_SESSION_MAX_AGE_MS) await browser.runtime.openOptionsPage();
 }
 
 // ---- host connection ----
@@ -369,13 +382,14 @@ async function handleDaemonMessage(msg) {
     case "trusted_ports_updated": {
       trustedPorts = msg.trustedPorts || [];
       // The daemon re-checks open tabs against the new list; mirror that.
-      void syncAllTabsAllowState();
+      // The page that asked redraws as soon as it hears back, so it's told
+      // only once the tabs are up to date.
+      const pending = pendingTrustedPortsUpdate;
+      pendingTrustedPortsUpdate = null;
+      if (pending) clearTimeout(pending.timer);
       void updateEarlyCaptureRegistration();
-      if (pendingTrustedPortsUpdate) {
-        clearTimeout(pendingTrustedPortsUpdate.timer);
-        pendingTrustedPortsUpdate.resolve({ ok: true, trustedPorts });
-        pendingTrustedPortsUpdate = null;
-      }
+      await syncAllTabsAllowState().catch(() => {});
+      pending?.resolve({ ok: true, trustedPorts });
       break;
     }
   }
@@ -1134,4 +1148,5 @@ browser.runtime.onInstalled.addListener(({ reason, temporary }) => {
   }
 });
 
+void reopenSettingsAfterReload();
 connect();
