@@ -13551,6 +13551,12 @@ function sanitizeCaptureSettings(raw) {
 }
 var CONTENT_TIMEOUT_MS = 5e3;
 var SCREENSHOT_TIMEOUT_MS = 8e3;
+var TILED_SCREENSHOT_TIMEOUT_MS = 3e4;
+var ELEMENT_ERRORS = {
+  invalid_selector: "isn't a valid CSS selector",
+  element_not_found: "doesn't match any element on the page",
+  element_not_visible: "matches an element with no size (it may be hidden)"
+};
 var ExtensionBridge = class {
   constructor(allowlistStore, tabRegistry, logger) {
     this.allowlistStore = allowlistStore;
@@ -13733,6 +13739,11 @@ var ExtensionBridge = class {
     this.pending.delete(msg.requestId);
     clearTimeout(pending.timer);
     if (msg.error) {
+      if (msg.error in ELEMENT_ERRORS) {
+        const selector = pending.selector ?? "The selector";
+        pending.reject(new SharepaneError("ELEMENT_NOT_FOUND", `${JSON.stringify(selector)} ${ELEMENT_ERRORS[msg.error]}.`));
+        return;
+      }
       const code = msg.error === "tab_closed" ? "TAB_NOT_FOUND" : "CAPTURE_FAILED";
       pending.reject(new SharepaneError(code, msg.error));
     } else {
@@ -13751,13 +13762,13 @@ var ExtensionBridge = class {
       );
     }
   }
-  awaitResponse(requestId, timeoutMs) {
+  awaitResponse(requestId, timeoutMs, selector) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         reject(new SharepaneError("CAPTURE_FAILED", "Timed out waiting for the extension to respond."));
       }, timeoutMs);
-      this.pending.set(requestId, { resolve, reject, timer });
+      this.pending.set(requestId, { resolve, reject, timer, selector });
     });
   }
   async requestContent(tabId, mode) {
@@ -13767,14 +13778,16 @@ var ExtensionBridge = class {
     this.send({ type: "get_content_request", requestId, tabId, mode });
     return response;
   }
-  async requestScreenshot(tabId, format) {
+  async requestScreenshot(tabId, options) {
     this.requireAllowed(tabId);
     const requestId = randomUUID2();
+    const tiled = options.area.kind !== "viewport";
     const response = this.awaitResponse(
       requestId,
-      SCREENSHOT_TIMEOUT_MS
+      tiled ? TILED_SCREENSHOT_TIMEOUT_MS : SCREENSHOT_TIMEOUT_MS,
+      options.area.kind === "element" ? options.area.selector : void 0
     );
-    this.send({ type: "screenshot_request", requestId, tabId, format });
+    this.send({ type: "screenshot_request", requestId, tabId, ...options });
     return response;
   }
 };
@@ -22688,13 +22701,28 @@ function buildMcpServer(deps) {
     "screenshot_tab",
     {
       title: "Screenshot tab",
-      description: "Captures a rendered screenshot of a shared tab, even if it's not the active tab.",
+      description: "Captures a screenshot of a shared tab, even if it's not the active tab. By default it captures what's visible. fullPage: true captures the whole page, top to bottom, as several images about one screen tall each, in order; selector captures just one element. Both render the page without scrolling it, so images that only load when scrolled into view may be blank, and content that scrolls inside an element (not the page) only shows its visible part. Long pages are cut off after 10 images; the result then gives nextY to continue from.",
       inputSchema: {
         tabId: TAB_ID_ARG,
-        format: external_exports.enum(["png", "jpeg"]).optional().describe("Defaults to png.")
+        fullPage: external_exports.boolean().optional().describe("Capture the whole page instead of just the visible part."),
+        selector: external_exports.string().optional().describe('A CSS selector, e.g. "#checkout-form" or "header nav". Captures only the first matching element.'),
+        fromY: external_exports.number().min(0).optional().describe("With fullPage: where to start, in CSS pixels from the top. Use nextY from a cut-off result."),
+        fullResolution: external_exports.boolean().optional().describe(
+          "Capture at the display's pixel density (2\xD7 on most Macs): sharper, but 4\xD7 the pixels. Off by default: one image pixel per CSS pixel."
+        ),
+        format: external_exports.enum(["png", "jpeg"]).optional().describe("Defaults to png. jpeg is smaller for photo-heavy pages.")
       }
     },
-    async ({ tabId: requestedTabId, format }) => {
+    async ({ tabId: requestedTabId, fullPage, selector, fromY, fullResolution, format }) => {
+      if (fullPage && selector !== void 0) {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "Use fullPage or selector, not both."));
+      }
+      if (fromY !== void 0 && !fullPage) {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "fromY only applies with fullPage: true."));
+      }
+      if (selector !== void 0 && selector.trim() === "") {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "selector is empty."));
+      }
       let tabId;
       try {
         tabId = tabRegistry.resolveTab(requestedTabId);
@@ -22710,8 +22738,29 @@ function buildMcpServer(deps) {
           )
         );
       }
+      const area = selector !== void 0 ? { kind: "element", selector } : fullPage ? { kind: "fullPage", ...fromY !== void 0 ? { fromY } : {} } : { kind: "viewport" };
+      const imageFormat = format ?? "png";
       try {
-        const result = await extensionBridge.requestScreenshot(tabId, format ?? "png");
+        const result = await extensionBridge.requestScreenshot(tabId, {
+          format: imageFormat,
+          area,
+          scale: fullResolution ? "device" : "normal"
+        });
+        const legacy = !result.tiles;
+        const tiles = result.tiles ?? [{ imageBase64: result.imageBase64 ?? "", width: result.width ?? 0, height: result.height ?? 0, y: null }];
+        const notes = [];
+        if (legacy && area.kind !== "viewport") {
+          notes.push(
+            "This version of the Sharepane extension can only capture the visible part of the page, so that's what this is. Updating the extension adds full-page and element screenshots."
+          );
+        }
+        if (result.truncated) {
+          notes.push(`Cut off after ${tiles.length} images. Call again with fullPage: true and fromY: ${result.nextY} for the rest.`);
+        }
+        if (area.kind === "fullPage" && result.viewportHeight !== void 0 && (result.pageHeight ?? 0) <= result.viewportHeight) {
+          notes.push("The page itself doesn't scroll. If its content scrolls inside an element, only that element's visible part can be captured.");
+        }
+        const mimeType = imageFormat === "jpeg" ? "image/jpeg" : "image/png";
         return {
           content: [
             {
@@ -22719,15 +22768,15 @@ function buildMcpServer(deps) {
               text: JSON.stringify({
                 ...tabInfo(tabId),
                 capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
-                width: result.width,
-                height: result.height
+                area: legacy ? "viewport" : area.kind,
+                ...selector !== void 0 ? { selector } : {},
+                ...result.pageWidth !== void 0 ? { pageWidth: result.pageWidth, pageHeight: result.pageHeight } : {},
+                images: tiles.map((t, index) => ({ index, width: t.width, height: t.height, ...t.y !== null ? { y: t.y } : {} })),
+                ...result.truncated ? { truncated: true, nextY: result.nextY } : {},
+                ...notes.length ? { note: notes.join(" ") } : {}
               })
             },
-            {
-              type: "image",
-              data: result.imageBase64,
-              mimeType: (format ?? "png") === "jpeg" ? "image/jpeg" : "image/png"
-            }
+            ...tiles.map((t) => ({ type: "image", data: t.imageBase64, mimeType }))
           ]
         };
       } catch (err) {

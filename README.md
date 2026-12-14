@@ -22,10 +22,8 @@ You need Firefox 140 or later, Node.js 18 or later, and Claude Code or Claude
 Desktop, on macOS or Linux.
 
 1. **Install the extension** from
-   [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/sharepane/)
-   (in Mozilla's review for its first release; until then, load it from this
-   repo as described in [CONTRIBUTING.md](CONTRIBUTING.md)). Its setup page
-   opens and walks you through the rest.
+   [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/sharepane/).
+   Its setup page opens and walks you through the rest.
 2. **Connect it to Claude** by running this once in a terminal:
 
    ```bash
@@ -61,7 +59,7 @@ so you rarely need to name a tab.
 | --- | --- |
 | `list_allowed_tabs` | The tabs you've shared, and which one you're looking at. |
 | `get_page_content` | The page's live HTML (`mode: "html"`) or its visible text (`mode: "text"`). |
-| `screenshot_tab` | A screenshot of the tab, even if it isn't the active one. PNG or JPEG. |
+| `screenshot_tab` | A screenshot of the tab, even if it isn't the active one: what's visible, the whole page (`fullPage`, as screen-sized images top to bottom), or one element (`selector`). PNG or JPEG. |
 | `get_console_logs` | Recent console output, uncaught errors, rejected promises and failed resource loads. Filter by `since` and `levels`. |
 | `get_network_requests` | Recent requests with status, timing and headers, including failures and redirects. Filter by `since` and `urlFilter`. |
 
@@ -86,6 +84,8 @@ message saying what to do:
 | `TAB_REQUIRED` | Several tabs are shared and you aren't looking at any of them; the message lists them. |
 | `TAB_NOT_FOUND` | The tab was closed. |
 | `CAPTURE_DISABLED` | Console logs, network requests or screenshots are turned off. |
+| `ELEMENT_NOT_FOUND` | A screenshot `selector` doesn't match a visible element. |
+| `INVALID_ARGUMENTS` | Options that don't go together, such as `fullPage` with `selector`. |
 | `CAPTURE_FAILED` | Firefox couldn't read the page or take the screenshot, or the page didn't answer in time. |
 
 ## Troubleshooting

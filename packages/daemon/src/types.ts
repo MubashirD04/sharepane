@@ -110,7 +110,9 @@ export type ErrorCode =
   | "EXTENSION_DISCONNECTED"
   | "CAPTURE_FAILED"
   | "CAPTURE_DISABLED"
-  | "TAB_REQUIRED";
+  | "TAB_REQUIRED"
+  | "ELEMENT_NOT_FOUND"
+  | "INVALID_ARGUMENTS";
 
 export class SharepaneError extends Error {
   code: ErrorCode;
@@ -246,17 +248,44 @@ export interface GetContentResponseMessage {
   error?: string;
 }
 
+/** What to capture. Extensions before 0.3.0 ignore this (and `scale`) and
+ * always capture the visible area at device resolution. */
+export type ScreenshotArea =
+  | { kind: "viewport" }
+  | { kind: "fullPage"; fromY?: number }
+  | { kind: "element"; selector: string };
+
 export interface ScreenshotRequestMessage {
   type: "screenshot_request";
   requestId: string;
   tabId: number;
   format: "png" | "jpeg";
+  area?: ScreenshotArea;
+  /** "normal": 1 image pixel per CSS pixel. "device": the display's density. */
+  scale?: "normal" | "device";
+}
+
+export interface ScreenshotTile {
+  imageBase64: string;
+  width: number;
+  height: number;
+  /** Top of the tile in document CSS pixels; null for a viewport capture. */
+  y: number | null;
 }
 
 export interface ScreenshotResponseMessage {
   type: "screenshot_response";
   requestId: string;
   tabId: number;
+  /** From extensions 0.3.0 and later. */
+  tiles?: ScreenshotTile[];
+  pageWidth?: number;
+  pageHeight?: number;
+  viewportHeight?: number;
+  region?: { x: number; y: number; width: number; height: number };
+  truncated?: boolean;
+  nextY?: number;
+  /** Extensions before 0.3.0 send one visible-area image this way. */
   imageBase64?: string;
   width?: number;
   height?: number;

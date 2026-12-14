@@ -109,13 +109,44 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     "screenshot_tab",
     {
       title: "Screenshot tab",
-      description: "Captures a rendered screenshot of a shared tab, even if it's not the active tab.",
+      description:
+        "Captures a screenshot of a shared tab, even if it's not the active tab. By default it captures what's " +
+        "visible. fullPage: true captures the whole page, top to bottom, as several images about one screen tall " +
+        "each, in order; selector captures just one element. Both render the page without scrolling it, so images " +
+        "that only load when scrolled into view may be blank, and content that scrolls inside an element (not the " +
+        "page) only shows its visible part. Long pages are cut off after 10 images; the result then gives nextY to " +
+        "continue from.",
       inputSchema: {
         tabId: TAB_ID_ARG,
-        format: z.enum(["png", "jpeg"]).optional().describe("Defaults to png."),
+        fullPage: z.boolean().optional().describe("Capture the whole page instead of just the visible part."),
+        selector: z
+          .string()
+          .optional()
+          .describe('A CSS selector, e.g. "#checkout-form" or "header nav". Captures only the first matching element.'),
+        fromY: z
+          .number()
+          .min(0)
+          .optional()
+          .describe("With fullPage: where to start, in CSS pixels from the top. Use nextY from a cut-off result."),
+        fullResolution: z
+          .boolean()
+          .optional()
+          .describe(
+            "Capture at the display's pixel density (2× on most Macs): sharper, but 4× the pixels. Off by default: one image pixel per CSS pixel."
+          ),
+        format: z.enum(["png", "jpeg"]).optional().describe("Defaults to png. jpeg is smaller for photo-heavy pages."),
       },
     },
-    async ({ tabId: requestedTabId, format }) => {
+    async ({ tabId: requestedTabId, fullPage, selector, fromY, fullResolution, format }) => {
+      if (fullPage && selector !== undefined) {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "Use fullPage or selector, not both."));
+      }
+      if (fromY !== undefined && !fullPage) {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "fromY only applies with fullPage: true."));
+      }
+      if (selector !== undefined && selector.trim() === "") {
+        return errResult(new SharepaneError("INVALID_ARGUMENTS", "selector is empty."));
+      }
       let tabId: number;
       try {
         tabId = tabRegistry.resolveTab(requestedTabId);
@@ -131,14 +162,39 @@ export function buildMcpServer(deps: McpDeps): McpServer {
           )
         );
       }
+      const area =
+        selector !== undefined
+          ? ({ kind: "element", selector } as const)
+          : fullPage
+            ? ({ kind: "fullPage", ...(fromY !== undefined ? { fromY } : {}) } as const)
+            : ({ kind: "viewport" } as const);
+      const imageFormat = format ?? "png";
       try {
-        const result = await extensionBridge.requestScreenshot(tabId, format ?? "png");
-        // The image has to be its own `type: "image"` content block — an
-        // MCP client only renders base64 bytes as an actual viewable image
-        // when they arrive this way. Burying them inside a JSON text blob
-        // (as an earlier version of this tool did) transmits the same
-        // bytes but the model never actually sees a picture, just a wall of
-        // text — silently defeating the whole point of the tool.
+        const result = await extensionBridge.requestScreenshot(tabId, {
+          format: imageFormat,
+          area,
+          scale: fullResolution ? "device" : "normal",
+        });
+        // An extension before 0.3.0 sends one visible-area image and ignores
+        // the area and scale it was asked for.
+        const legacy = !result.tiles;
+        const tiles = result.tiles ?? [{ imageBase64: result.imageBase64 ?? "", width: result.width ?? 0, height: result.height ?? 0, y: null }];
+        const notes: string[] = [];
+        if (legacy && area.kind !== "viewport") {
+          notes.push(
+            "This version of the Sharepane extension can only capture the visible part of the page, so that's what this is. Updating the extension adds full-page and element screenshots."
+          );
+        }
+        if (result.truncated) {
+          notes.push(`Cut off after ${tiles.length} images. Call again with fullPage: true and fromY: ${result.nextY} for the rest.`);
+        }
+        if (area.kind === "fullPage" && result.viewportHeight !== undefined && (result.pageHeight ?? 0) <= result.viewportHeight) {
+          notes.push("The page itself doesn't scroll. If its content scrolls inside an element, only that element's visible part can be captured.");
+        }
+        const mimeType = imageFormat === "jpeg" ? "image/jpeg" : "image/png";
+        // Each image has to be its own `type: "image"` content block: an MCP
+        // client only shows base64 bytes as a picture the model can see when
+        // they arrive this way, not inside a JSON text blob.
         return {
           content: [
             {
@@ -146,15 +202,15 @@ export function buildMcpServer(deps: McpDeps): McpServer {
               text: JSON.stringify({
                 ...tabInfo(tabId),
                 capturedAt: new Date().toISOString(),
-                width: result.width,
-                height: result.height,
+                area: legacy ? "viewport" : area.kind,
+                ...(selector !== undefined ? { selector } : {}),
+                ...(result.pageWidth !== undefined ? { pageWidth: result.pageWidth, pageHeight: result.pageHeight } : {}),
+                images: tiles.map((t, index) => ({ index, width: t.width, height: t.height, ...(t.y !== null ? { y: t.y } : {}) })),
+                ...(result.truncated ? { truncated: true, nextY: result.nextY } : {}),
+                ...(notes.length ? { note: notes.join(" ") } : {}),
               }),
             },
-            {
-              type: "image",
-              data: result.imageBase64,
-              mimeType: (format ?? "png") === "jpeg" ? "image/jpeg" : "image/png",
-            },
+            ...tiles.map((t) => ({ type: "image" as const, data: t.imageBase64, mimeType })),
           ],
         };
       } catch (err) {

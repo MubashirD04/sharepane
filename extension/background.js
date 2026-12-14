@@ -620,45 +620,114 @@ async function handleContentRequest(msg) {
   }
 }
 
+// Full-page and element captures come back as tiles about one screen tall:
+// Claude shrinks any image whose long side is over ~1,568 px, so one tall
+// strip of a long page would be unreadable. A request without `area` is from
+// a helper older than 0.3.0, which only knows the visible-area screenshot
+// and its reply shape.
+const MAX_SCREENSHOT_TILES = 10;
+const MAX_CAPTURE_WIDTH = 4096; // CSS px; past this a capture is mostly overflow
+
 async function handleScreenshotRequest(msg) {
+  const reply = (fields) => sendRaw({ type: "screenshot_response", requestId: msg.requestId, tabId: msg.tabId, ...fields });
   if (!allowedTabIds.has(msg.tabId)) {
-    sendRaw({ type: "screenshot_response", requestId: msg.requestId, tabId: msg.tabId, error: "tab_closed" });
+    reply({ error: "tab_closed" });
     return;
   }
   if (typeof browser.tabs.captureTab !== "function") {
     // The host checks captureScreenshots first; this covers a race with
     // the permission being removed.
-    sendRaw({ type: "screenshot_response", requestId: msg.requestId, tabId: msg.tabId, error: "screenshots_disabled" });
+    reply({ error: "screenshots_disabled" });
     return;
   }
   try {
-    const tab = await browser.tabs.get(msg.tabId);
-    const dataUrl = await browser.tabs.captureTab(msg.tabId, { format: msg.format || "png" });
-    const imageBase64 = dataUrl.split(",")[1] || "";
-    // captureTab returns a data: URL; getting exact bitmap pixel dimensions
-    // back out of it needs decoding, which isn't reliably available from a
-    // background context across Firefox versions. The tab's CSS viewport
-    // size (from the already-injected content script, if present) is a
-    // reasonable, always-available approximation instead.
-    let width;
-    let height;
-    try {
-      const dims = await browser.tabs.sendMessage(msg.tabId, { type: "read_dimensions" });
-      width = dims?.width;
-      height = dims?.height;
-    } catch {
-      width = tab.width;
-      height = tab.height;
+    if (msg.area) {
+      reply(await captureArea(msg));
+    } else {
+      reply(await captureVisibleLegacy(msg));
     }
-    sendRaw({ type: "screenshot_response", requestId: msg.requestId, tabId: msg.tabId, imageBase64, width, height });
   } catch (err) {
-    sendRaw({
-      type: "screenshot_response",
-      requestId: msg.requestId,
-      tabId: msg.tabId,
-      error: isTabGoneError(err) ? "tab_closed" : String(err),
-    });
+    reply({ error: isTabGoneError(err) ? "tab_closed" : String(err) });
   }
+}
+
+/** For helpers before 0.3.0: the visible area, at device resolution. */
+async function captureVisibleLegacy(msg) {
+  const tab = await browser.tabs.get(msg.tabId);
+  const dataUrl = await browser.tabs.captureTab(msg.tabId, { format: msg.format || "png" });
+  let width = tab.width;
+  let height = tab.height;
+  try {
+    const dims = await browser.tabs.sendMessage(msg.tabId, { type: "read_dimensions" });
+    width = dims?.width ?? width;
+    height = dims?.height ?? height;
+  } catch {
+    // keep the tab's size
+  }
+  return { imageBase64: dataUrl.split(",")[1] || "", width, height };
+}
+
+async function readLayout(tabId, selector) {
+  await ensureCapturePipeline(tabId);
+  try {
+    return await browser.tabs.sendMessage(tabId, { type: "read_layout", selector });
+  } catch (err) {
+    if (!isNoReceiverError(err)) throw err;
+    contentScriptInjected.delete(tabId);
+    await ensureCapturePipeline(tabId);
+    return await browser.tabs.sendMessage(tabId, { type: "read_layout", selector });
+  }
+}
+
+/** area: { kind: "viewport" } | { kind: "fullPage", fromY? } | { kind: "element", selector } */
+async function captureArea(msg) {
+  const { area } = msg;
+  const format = msg.format || "png";
+  const layout = await readLayout(msg.tabId, area.kind === "element" ? area.selector : undefined);
+  if (layout?.error) return { error: layout.error };
+  const scale = msg.scale === "device" ? layout.devicePixelRatio : 1;
+  const shoot = async (rect) => {
+    const dataUrl = await browser.tabs.captureTab(msg.tabId, { format, scale, ...(rect ? { rect } : {}) });
+    return dataUrl.split(",")[1] || "";
+  };
+
+  if (area.kind === "viewport") {
+    const imageBase64 = await shoot();
+    const width = Math.round(layout.viewportWidth * scale);
+    const height = Math.round(layout.viewportHeight * scale);
+    return { tiles: [{ imageBase64, width, height, y: null }], pageWidth: layout.pageWidth, pageHeight: layout.pageHeight };
+  }
+
+  // The region to capture, in document CSS pixels.
+  const region =
+    area.kind === "element"
+      ? layout.element
+      : { x: 0, y: Math.max(0, Math.min(area.fromY || 0, layout.pageHeight - 1)), width: layout.pageWidth, height: layout.pageHeight };
+  if (area.kind === "fullPage") region.height = layout.pageHeight - region.y;
+  const x = Math.max(0, Math.floor(region.x));
+  const width = Math.min(Math.ceil(region.width), MAX_CAPTURE_WIDTH);
+  const tileHeight = Math.max(200, layout.viewportHeight);
+  const top = Math.max(0, Math.floor(region.y));
+  const bottom = Math.ceil(region.y + region.height);
+
+  const tiles = [];
+  let y = top;
+  while (y < bottom && tiles.length < MAX_SCREENSHOT_TILES) {
+    const height = Math.min(tileHeight, bottom - y);
+    const imageBase64 = await shoot({ x, y, width, height });
+    tiles.push({ imageBase64, width: Math.round(width * scale), height: Math.round(height * scale), y });
+    y += height;
+  }
+  const truncated = y < bottom;
+  return {
+    tiles,
+    pageWidth: layout.pageWidth,
+    pageHeight: layout.pageHeight,
+    viewportHeight: layout.viewportHeight,
+    region: { x, y: top, width, height: bottom - top },
+    truncated,
+    ...(truncated ? { nextY: y } : {}),
+  };
 }
 
 function isTabGoneError(err) {

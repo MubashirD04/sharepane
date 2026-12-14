@@ -112,6 +112,40 @@
       }
       return false; // synchronous response
     }
+    // Page and element geometry for full-page and element screenshots, in
+    // CSS pixels relative to the document (what tabs.captureTab's rect uses).
+    if (message?.type === "read_layout") {
+      const root = document.documentElement;
+      const body = document.body;
+      const layout = {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        pageWidth: Math.max(root.scrollWidth, body?.scrollWidth ?? 0, window.innerWidth),
+        pageHeight: Math.max(root.scrollHeight, body?.scrollHeight ?? 0, window.innerHeight),
+        devicePixelRatio: window.devicePixelRatio || 1,
+      };
+      if (message.selector) {
+        let element;
+        try {
+          element = document.querySelector(message.selector);
+        } catch {
+          sendResponse({ error: "invalid_selector" });
+          return false;
+        }
+        if (!element) {
+          sendResponse({ error: "element_not_found" });
+          return false;
+        }
+        const box = element.getBoundingClientRect();
+        if (box.width < 1 || box.height < 1) {
+          sendResponse({ error: "element_not_visible" });
+          return false;
+        }
+        layout.element = { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height };
+      }
+      sendResponse(layout);
+      return false;
+    }
     if (message?.type === "read_dimensions") {
       sendResponse({
         width: Math.round(window.innerWidth * (window.devicePixelRatio || 1)),

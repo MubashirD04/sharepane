@@ -41,8 +41,15 @@ describe("Sharepane — native host + MCP over Unix socket, end to end", () => {
   let host: RunningHost;
   let fakeExtension: FakeExtension;
   let client: Client;
+  /** Screenshot requests the fake extension received, and how it answers. */
+  let screenshotRequests: Array<Record<string, unknown>>;
+  let screenshotReply: (msg: Record<string, unknown>) => Record<string, unknown>;
+  /** How an extension before 0.3.0 answers: one visible-area image. */
+  const LEGACY_SCREENSHOT = { imageBase64: "ZmFrZS1wbmctYnl0ZXM=", width: 1280, height: 720 };
 
   beforeEach(async () => {
+    screenshotRequests = [];
+    screenshotReply = () => LEGACY_SCREENSHOT;
     tmpDir = await mkdtemp(path.join(os.tmpdir(), "tb-"));
     // No manual grant here on purpose: ALLOWED_URL is on port 5500, one of
     // the default trusted dev ports, so it's allowed via Live-Server
@@ -64,14 +71,8 @@ describe("Sharepane — native host + MCP over Unix socket, end to end", () => {
           truncated: false,
         });
       } else if (msg.type === "screenshot_request") {
-        fakeExtension.send({
-          type: "screenshot_response",
-          requestId: msg.requestId,
-          tabId: msg.tabId,
-          imageBase64: "ZmFrZS1wbmctYnl0ZXM=",
-          width: 1280,
-          height: 720,
-        });
+        screenshotRequests.push(msg);
+        fakeExtension.send({ type: "screenshot_response", requestId: msg.requestId, tabId: msg.tabId, ...screenshotReply(msg) });
       }
     });
 
@@ -156,8 +157,78 @@ describe("Sharepane — native host + MCP over Unix socket, end to end", () => {
     expect(imageBlock?.mimeType).toBe("image/png");
 
     const metadata = parseToolJson(screenshotResult as never);
-    expect(metadata.data.width).toBe(1280);
-    expect(metadata.data.height).toBe(720);
+    expect(metadata.data.area).toBe("viewport");
+    expect(metadata.data.images).toEqual([{ index: 0, width: 1280, height: 720 }]);
+  });
+
+  describe("screenshot areas", () => {
+    type ToolResult = { content: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
+    const shoot = async (args: Record<string, unknown>) =>
+      (await client.callTool({ name: "screenshot_tab", arguments: { tabId: TAB_ID, ...args } })) as ToolResult;
+    const tile = (n: number, y: number) => ({ imageBase64: `dGlsZS0${n}`, width: 1280, height: 800, y });
+
+    it("asks the extension for the right area and scale", async () => {
+      await shoot({});
+      await shoot({ fullResolution: true });
+      await shoot({ fullPage: true });
+      await shoot({ fullPage: true, fromY: 8000 });
+      await shoot({ selector: "#checkout" });
+      expect(screenshotRequests.map((r) => [r.area, r.scale])).toEqual([
+        [{ kind: "viewport" }, "normal"],
+        [{ kind: "viewport" }, "device"],
+        [{ kind: "fullPage" }, "normal"],
+        [{ kind: "fullPage", fromY: 8000 }, "normal"],
+        [{ kind: "element", selector: "#checkout" }, "normal"],
+      ]);
+    });
+
+    it("returns a full page as one image per tile, in order, and says where to continue", async () => {
+      screenshotReply = () => ({
+        tiles: [tile(0, 0), tile(1, 800), tile(2, 1600)],
+        pageWidth: 1280,
+        pageHeight: 12000,
+        viewportHeight: 800,
+        truncated: true,
+        nextY: 2400,
+      });
+      const result = await shoot({ fullPage: true });
+      expect(result.isError).toBeFalsy();
+      expect(result.content.filter((c) => c.type === "image").map((c) => c.data)).toEqual(["dGlsZS00", "dGlsZS01", "dGlsZS02"]);
+      const meta = parseToolJson(result as never).data;
+      expect(meta.area).toBe("fullPage");
+      expect(meta.images.map((i: { y: number }) => i.y)).toEqual([0, 800, 1600]);
+      expect(meta).toMatchObject({ pageHeight: 12000, truncated: true, nextY: 2400 });
+      expect(meta.note).toMatch(/fromY: 2400/);
+    });
+
+    it("says when the page itself doesn't scroll", async () => {
+      screenshotReply = () => ({ tiles: [tile(0, 0)], pageWidth: 1280, pageHeight: 800, viewportHeight: 800 });
+      const meta = parseToolJson((await shoot({ fullPage: true })) as never).data;
+      expect(meta.note).toMatch(/doesn't scroll/);
+    });
+
+    it("falls back to the visible area, and says so, with an extension before 0.3.0", async () => {
+      const result = await shoot({ fullPage: true });
+      expect(result.content.filter((c) => c.type === "image")).toHaveLength(1);
+      const meta = parseToolJson(result as never).data;
+      expect(meta.area).toBe("viewport");
+      expect(meta.note).toMatch(/only capture the visible part/);
+    });
+
+    it("reports a selector that matches nothing as ELEMENT_NOT_FOUND, naming the selector", async () => {
+      screenshotReply = () => ({ error: "element_not_found" });
+      const result = parseToolJson((await shoot({ selector: ".missing" })) as never);
+      expect(result.data.error.code).toBe("ELEMENT_NOT_FOUND");
+      expect(result.data.error.message).toBe('".missing" doesn\'t match any element on the page.');
+    });
+
+    it("rejects options that don't go together, without asking the extension", async () => {
+      for (const args of [{ fullPage: true, selector: "main" }, { fromY: 100 }, { selector: "  " }]) {
+        const result = parseToolJson((await shoot(args)) as never);
+        expect(result.data.error.code).toBe("INVALID_ARGUMENTS");
+      }
+      expect(screenshotRequests).toEqual([]);
+    });
   });
 
   it("screenshot_tab returns CAPTURE_DISABLED, without asking the extension, while screenshots are off", async () => {

@@ -9,6 +9,7 @@ import type {
   ExtensionToDaemonMessage,
   GetContentResponseMessage,
   HelloMessage,
+  ScreenshotArea,
   ScreenshotResponseMessage,
   TrustedDevPort,
 } from "./types.js";
@@ -46,6 +47,8 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
+  /** For an element screenshot, the selector, to name it in errors. */
+  selector?: string;
 }
 
 interface LastKnownTab {
@@ -56,6 +59,15 @@ interface LastKnownTab {
 
 const CONTENT_TIMEOUT_MS = 5_000;
 const SCREENSHOT_TIMEOUT_MS = 8_000;
+/** Full-page and element captures render up to 10 tiles. */
+const TILED_SCREENSHOT_TIMEOUT_MS = 30_000;
+
+/** Errors the extension reports for an element capture. */
+const ELEMENT_ERRORS: Record<string, string> = {
+  invalid_selector: "isn't a valid CSS selector",
+  element_not_found: "doesn't match any element on the page",
+  element_not_visible: "matches an element with no size (it may be hidden)",
+};
 
 /** How the bridge sends to the extension. In production this is the native-
  * messaging stdout of the host process (see host.ts); tests pass an
@@ -284,6 +296,11 @@ export class ExtensionBridge {
     this.pending.delete(msg.requestId);
     clearTimeout(pending.timer);
     if (msg.error) {
+      if (msg.error in ELEMENT_ERRORS) {
+        const selector = pending.selector ?? "The selector";
+        pending.reject(new SharepaneError("ELEMENT_NOT_FOUND", `${JSON.stringify(selector)} ${ELEMENT_ERRORS[msg.error]}.`));
+        return;
+      }
       const code = msg.error === "tab_closed" ? "TAB_NOT_FOUND" : "CAPTURE_FAILED";
       pending.reject(new SharepaneError(code, msg.error));
     } else {
@@ -304,13 +321,13 @@ export class ExtensionBridge {
     }
   }
 
-  private awaitResponse<T>(requestId: string, timeoutMs: number): Promise<T> {
+  private awaitResponse<T>(requestId: string, timeoutMs: number, selector?: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         reject(new SharepaneError("CAPTURE_FAILED", "Timed out waiting for the extension to respond."));
       }, timeoutMs);
-      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, timer });
+      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, timer, selector });
     });
   }
 
@@ -328,15 +345,17 @@ export class ExtensionBridge {
 
   async requestScreenshot(
     tabId: number,
-    format: "png" | "jpeg"
-  ): Promise<{ imageBase64: string; width: number; height: number }> {
+    options: { format: "png" | "jpeg"; area: ScreenshotArea; scale: "normal" | "device" }
+  ): Promise<ScreenshotResponseMessage> {
     this.requireAllowed(tabId);
     const requestId = randomUUID();
-    const response = this.awaitResponse<{ imageBase64: string; width: number; height: number }>(
+    const tiled = options.area.kind !== "viewport";
+    const response = this.awaitResponse<ScreenshotResponseMessage>(
       requestId,
-      SCREENSHOT_TIMEOUT_MS
+      tiled ? TILED_SCREENSHOT_TIMEOUT_MS : SCREENSHOT_TIMEOUT_MS,
+      options.area.kind === "element" ? options.area.selector : undefined
     );
-    this.send({ type: "screenshot_request", requestId, tabId, format });
+    this.send({ type: "screenshot_request", requestId, tabId, ...options });
     return response;
   }
 }

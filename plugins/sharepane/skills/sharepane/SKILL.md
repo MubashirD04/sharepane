@@ -23,6 +23,12 @@ share a tab yourself, and shouldn't try to work around that.
 - Start with `get_page_content` (`mode: "text"` for what the user reads,
   `"html"` for structure and styling questions). Use `screenshot_tab` for
   anything visual: layout, alignment, colours, overflow.
+- Pick the smallest screenshot that answers the question: a `selector` for
+  one component (find it in the HTML first), the default for what's on
+  screen, and `fullPage: true` only for whole-page layout. A full page comes
+  back as several images, top to bottom, and costs far more. Images that only
+  load when scrolled into view can be blank in a full-page capture; say so
+  rather than reporting them missing.
 - `get_console_logs` and `get_network_requests` only hold the last 5 minutes
   (up to 500 entries per tab) of activity since capture was turned on. If the
   user asks about something that happened earlier and you find nothing, say
@@ -34,6 +40,7 @@ share a tab yourself, and shouldn't try to work around that.
 | --- | --- | --- |
 | `CAPTURE_DISABLED` | Console logs, network requests or screenshots are switched off (they all start off). It does **not** mean "no errors". | Turn it on under "Claude can also see" in the Sharepane toolbar popup, then reproduce the issue. Screenshots ask Firefox for access to all sites, which is why they're separate. |
 | `TAB_NOT_ALLOWED` | The tab isn't shared, or nothing is shared yet. | Open the page and turn on **Share with Claude** from the Sharepane toolbar icon. |
+| `ELEMENT_NOT_FOUND` | The `selector` matches nothing visible. | Nothing — check the HTML with `get_page_content` and try a better selector. |
 | `TAB_REQUIRED` | Several tabs are shared and the one in front isn't one of them. | Nothing — pick a `tabId` from the error's list, or ask which tab they mean. |
 | `EXTENSION_DISCONNECTED` | Firefox isn't open, or Sharepane isn't set up. | Open Firefox. If it's open, run `/sharepane:setup` (or `npx sharepane setup`). |
 
