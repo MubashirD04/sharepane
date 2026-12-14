@@ -1,6 +1,6 @@
 {
   "name": "sharepane",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Let Claude read the Firefox tabs you choose: page HTML, screenshots, console logs and network requests. Local only.",
   "license": "MIT",
   "type": "module",

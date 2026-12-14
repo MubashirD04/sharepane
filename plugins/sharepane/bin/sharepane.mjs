@@ -22620,7 +22620,7 @@ var EMPTY_COMPLETION_RESULT = {
 };
 
 // src/version.ts
-var VERSION = true ? "0.2.0" : "0.0.0-dev";
+var VERSION = true ? "0.3.0" : "0.0.0-dev";
 var PACKAGE_NAME = true ? "sharepane" : "sharepane";
 
 // src/mcpServer.ts

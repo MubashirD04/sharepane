@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sharepane",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lets Claude read the Firefox tabs you share, and tabs on your local dev server. Sharepane itself sends nothing to the internet; what you share goes to Claude.",
   "icons": {
     "48": "icons/icon.svg",
