@@ -55,11 +55,18 @@ workflow finishes.
 
    Then, on npmjs.com, open the package's Settings → Trusted publishing and add
    GitHub Actions with repository `MubashirD04/sharepane`, workflow
-   `release.yml` and environment `release`. Delete `NPM_TOKEN` once that works.
+   `release.yml` and environment `release`. Under Allowed actions, tick
+   **Allow `npm publish`**: it's off by default, and without it the npm job
+   fails. Delete `NPM_TOKEN` once that works.
    Packages published this way carry a provenance statement linking them to
    the exact workflow run.
 
 ## If a release fails partway
+
+If the Firefox job says to "read and accept our Firefox Add-on Distribution
+Agreement", Mozilla has updated it: accept it again on the
+[API keys page](https://addons.mozilla.org/developers/addon/api/key/), without
+generating new keys.
 
 Re-run the failed jobs from the Actions tab. The npm job skips a version
 that's already published, and the GitHub release job skips an existing
